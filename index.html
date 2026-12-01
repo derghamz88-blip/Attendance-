@@ -42,6 +42,7 @@ table.g th.dcol,table.g td.dcol{width:50px;text-align:left;padding:1px 4px;posit
 table.g td.dcol.pr{background:#fde7c8}
 table.g td.dcol.ph{background:#e8e1f5}
 table.g th.oc,table.g td.oc{width:20px;background:#f8fafc}
+table.g td.c.X{background:repeating-linear-gradient(45deg,#e5e7eb,#e5e7eb 3px,#f3f4f6 3px,#f3f4f6 6px)!important;cursor:default}
 table.g thead th{position:sticky;top:var(--navh,44px);z-index:3}
 table.g thead th.dcol{z-index:5}
 table.g th.wn{height:104px;vertical-align:bottom;padding:2px 0;background:#eef2f6}
@@ -159,7 +160,8 @@ const ST={
  A:{l:'Absent',c:'A',col:'#c62828'},
  P:{l:'Approved',c:'AP',col:'#d2691e'},
  H:{l:'Day off',c:'OFF',col:'#1f6fd0'},
- F:{l:'Public holiday',c:'PH',col:'#6a4bb5'}
+ F:{l:'Public holiday',c:'PH',col:'#6a4bb5'},
+ X:{l:'Not employed',c:'',col:'#cfd6dd'}
 };
 const PICK=['W','L','A','P','H'];
 const DEF={
@@ -215,7 +217,18 @@ const isSep=w=>!!roleOf(w).sep;
 const active=()=>DB.workers.filter(w=>w.active!==false);
 const key=(d,id)=>d+'|'+id;
 const isOff=x=>x==='H'||x==='P';
-function stOf(d,id,pl){const k=key(d,id);return (pl&&pl[k]&&pl[k].s)||(DB.att[k]&&DB.att[k].s)||(DB.pub[d]?'F':'N')}
+let _wm=null,_wmSrc=null,_wmLen=-1,_t0='',_t0at=0;
+function wById(id){if(_wmSrc!==DB.workers||_wmLen!==DB.workers.length){_wm=new Map(DB.workers.map(w=>[w.id,w]));_wmSrc=DB.workers;_wmLen=DB.workers.length}return _wm.get(id)}
+function tod(){const n=Date.now();if(n-_t0at>30000){_t0=todayS();_t0at=n}return _t0}
+const emp=(w,d)=>(!w.from||d>=w.from)&&(!w.to||d<=w.to);
+/* an unmarked day up to today counts as Present (main staff); days outside the worker's start/stop dates are 'X' */
+function stOf(d,id,pl){
+ const w=wById(id);if(w&&!emp(w,d))return 'X';
+ const k=key(d,id),v=(pl&&pl[k]&&pl[k].s)||(DB.att[k]&&DB.att[k].s);
+ if(v)return v;
+ if(DB.pub[d])return 'F';
+ return (w&&d<=tod())?'W':'N';
+}
 function monthDates(mo){const[y,m]=mo.split('-').map(Number);return Array.from({length:dim(y,m)},(_,i)=>fmt(y,m,i+1))}
 const quotaOf=w=>(w.quota===''||w.quota==null)?DB.quota:Number(w.quota);
 const countSt=(mo,id,st)=>monthDates(mo).filter(d=>stOf(d,id)===st).length;
@@ -338,7 +351,7 @@ const shiftIdx=w=>{const i=DB.shifts.findIndex(x=>x.id===w.shift);return i<0?99:
 /* who: 'main' = staff on shifts, 'sep' = separate lists (drivers), 'all'. Sorted by type priority (order of the types in Settings). */
 function fWorkers(who){who=who||'main';return active().filter(w=>(who==='all'||(who==='sep')===isSep(w))&&(who==='sep'||!filt.role||w.role===filt.role)&&(isSep(w)||!filt.shift||w.shift===filt.shift)).sort((a,b)=>roleIdx(a)-roleIdx(b)||shiftIdx(a)-shiftIdx(b)||a.name.localeCompare(b.name))}
 const roleTag=w=>`<span class="tag" style="background:${roleOf(w).color}">${esc(roleOf(w).name)}</span>`;
-const legend=()=>`<div class="leg">Nothing is pre-filled — tap what happened for each worker. Present · Late (−${DB.lateFee} AED) · Absent = no approval (−${DB.absentDays} days wage) · Approved = approved absence (−${DB.approvedDays} day wage) · Day off = normal rota day off · Public holiday = set by manager, no deduction.</div>`;
+const legend=()=>`<div class="leg">Days up to today are Present unless you change them — tap only the exceptions. Present · Late (−${DB.lateFee} AED) · Absent = no approval (−${DB.absentDays} days wage) · Approved = approved absence (−${DB.approvedDays} day wage) · Day off = normal rota day off · Public holiday = set by manager, no deduction.</div>`;
 const filterBar=(extra='')=>`<div class="row noprint"><select onchange="filt.role=this.value;render()">${roleOpts(filt.role,1)}</select><select onchange="filt.shift=this.value;render()">${shiftOpts(filt.shift,1)}</select>${extra}</div>`;
 /* ---------- today ---------- */
 function setSt(d,id,s){
@@ -383,7 +396,7 @@ function applySel(st){
  sel.clear();save();render();toast(`${n} workers set to ${ST[st].l}`);
 }
 function vToday(){
- const d=selDate,all=active().filter(w=>!isSep(w)),ws=fWorkers('main');
+ const d=selDate,all=active().filter(w=>!isSep(w)&&emp(w,d)),ws=fWorkers('main').filter(w=>emp(w,d));
  const cnt=st=>all.filter(w=>stOf(d,w.id)===st).length;
  const v=monthViolations(d.slice(0,7)).filter(x=>!x.soft);
  let h=`<div class="row"><input type="date" value="${d}" onchange="selDate=this.value;sel.clear();render()"><b>${DN[dow(d)]}</b>
@@ -417,7 +430,7 @@ function drvRange(){
  const dates=[];for(let d=new Date(f+'T00:00:00');d<=new Date(t+'T00:00:00');d.setDate(d.getDate()+1))dates.push(fmt(d.getFullYear(),d.getMonth()+1,d.getDate()));
  const rows=fWorkers('sep').filter(w=>!drvPick||w.id===drvPick).map(w=>{
   let days=0,hrs=0,orders=0,missing=0;const det=[];
-  dates.forEach(d=>{const a=DB.att[key(d,w.id)];if(!a||(a.s!=='W'&&a.s!=='L'))return;days++;const h=drvHours(a);if(h==null)missing++;else hrs+=h;if(a.o)orders++;det.push({d,s:a.s,in:a.in||'',out:a.out||'',o:!!a.o,h})});
+  dates.forEach(d=>{const sx=stOf(d,w.id);if(sx!=='W'&&sx!=='L')return;const a=DB.att[key(d,w.id)]||{s:sx};days++;const h=drvHours(a);if(h==null)missing++;else hrs+=h;if(a.o)orders++;det.push({d,s:sx,in:a.in||'',out:a.out||'',o:!!a.o,h})});
   hrs=Math.round(hrs*10)/10;
   return{w,days,hrs,orders,missing,avg:days-missing>0?Math.round(hrs/(days-missing)*10)/10:0,det};
  });
@@ -480,7 +493,7 @@ function drvBulk(){
 }
 function vDrv(){
  const tg='';
- const d=selDate,dr=fWorkers('sep');
+ const d=selDate,dr=fWorkers('sep').filter(w=>emp(w,d));
  let h=tg+`<div class="row"><input type="date" value="${d}" onchange="selDate=this.value;render()"><b>${DN[dow(d)].slice(0,3)}</b><button class="b sec sm" onclick="selDate=todayS();render()">Today</button><button class="b sm" onclick="drvAllPresent()">All present</button></div>`;
  if(!dr.length)return $('#v').innerHTML=h+`<div class="warn">No drivers yet. ${isAdmin()?'Go to Settings and set a worker\'s type to Driver, or paste names in "Add many at once".':'Ask the manager to add them.'}</div>`;
  const tot=Math.round(dr.reduce((q,w)=>q+(drvHours(DB.att[key(d,w.id)])||0),0)*10)/10;
@@ -492,7 +505,7 @@ function vDrv(){
 const tint=(c,a)=>{const r=[1,3,5].map(i=>parseInt(c.slice(i,i+2),16));return `rgba(${r[0]},${r[1]},${r[2]},${a})`};
 function gridHTML(mo,pl,edit,who){
  const[y,m]=mo.split('-').map(Number),n=dim(y,m),ws=fWorkers(who||'main'),cnt=ws.length;
- const dense=cnt>16,fs=cnt>30?8:cnt>20?9:10,tot={};ws.forEach(w=>tot[w.id]={N:0,W:0,L:0,A:0,P:0,H:0,F:0,hrs:0});
+ const dense=cnt>16,fs=cnt>30?8:cnt>20?9:10,tot={};ws.forEach(w=>tot[w.id]={N:0,W:0,L:0,A:0,P:0,H:0,F:0,X:0,hrs:0});
  if(!cnt)return '<div class="warn">No workers in this list.</div>';
  let h=`<div class="gw"><table class="g" style="font-size:${fs}px"><thead><tr><th class="dcol">Date</th>`;
  ws.forEach(w=>{h+=`<th class="wn" style="border-top:4px solid ${roleOf(w).color}" title="${esc(w.name)} — ${esc(roleOf(w).name)}, ${esc(shiftOf(w).name)}"><span>${esc(w.name)}</span></th>`});
@@ -521,7 +534,18 @@ function setOff(d,id,on){
  else{if(on)DB.att[k]={...(base&&base.n?{n:base.n}:{}),s:'H'};else delete DB.att[k];save()}
 }
 function lpCancel(){clearTimeout(lpTimer)}
-function lpStart(d,id){lpCancel();lpFired=false;lpTimer=setTimeout(()=>{if(stOf(d,id,plan)==='H'){mv={d,id};lpFired=true;try{if(navigator.vibrate)navigator.vibrate(40)}catch(e){}render()}},450)}
+function lpStart(d,id){lpCancel();lpFired=false;lpTimer=setTimeout(()=>{
+ if(tab==='plan'){if(stOf(d,id,plan)==='H'){mv={d,id};lpFired=true;try{if(navigator.vibrate)navigator.vibrate(40)}catch(e){}render()}}
+ else if(stOf(d,id)!=='X'){lpFired=true;try{if(navigator.vibrate)navigator.vibrate(40)}catch(e){}cellClick(d,id);setTimeout(()=>{lpFired=false},700)}
+},450)}
+/* one tap cycles: Present -> Day off -> Approved -> Late -> Present (hold = all options) */
+function cycleCell(d,id){
+ const w=wById(id),cur=stOf(d,id);
+ if(cur==='X')return toast('Outside his working dates');
+ const nx={W:'H',H:'P',P:'L',L:'W'}[cur]||((cur==='N'&&w&&isSep(w))?'W':'H');
+ const k=key(d,id),prev=DB.att[k]||{};
+ DB.att[k]={...prev,s:nx};save();render();toast(`${w?w.name:''} · ${dm(d)} → ${ST[nx].l}`);
+}
 function cancelMove(){mv=null;render()}
 const quotaWarn=(w,d,ov)=>{const mo=d.slice(0,7),q=quotaOf(w),h=monthDates(mo).filter(x=>isOff(stOf(x,w.id,ov))).length;return h>=q?[`${w.name} already has ${h} day${h===1?'':'s'} off/approved this month (allowed ${q}).`]:[]};
 const warnText=(w,d,ov)=>[...quotaWarn(w,d,ov),...violationFor(w,d,ov),...softFor(w,d)];
@@ -529,6 +553,8 @@ function cellTap(d,id){
  if(lpFired){lpFired=false;return}
  if(mv)return dropMove(d,id);
  if(plan&&tab==='plan')return planToggle(d,id);
+ if(tab==='month'||tab==='dmon')return cycleCell(d,id);
+ if(stOf(d,id)==='X')return toast('Outside his working dates');
  cellClick(d,id);
 }
 function planToggle(d,id){
@@ -570,7 +596,7 @@ function cellClick(d,id){
 }
 function pickSt(k){
  cur.s=k;
- $('#cs').innerHTML=Object.keys(ST).map(x=>`<button class="chip ${x===k?'sel':''}" style="--c:${ST[x].col}" onclick="pickSt('${x}')">${ST[x].l}</button>`).join('');
+ $('#cs').innerHTML=Object.keys(ST).filter(x=>x!=='X').map(x=>`<button class="chip ${x===k?'sel':''}" style="--c:${ST[x].col}" onclick="pickSt('${x}')">${ST[x].l}</button>`).join('');
  const w=DB.workers.find(x=>x.id===cur.id);let h='';
  if(k==='H'){const v=violationFor(w,cur.d),sf=softFor(w,cur.d);
   if(v.length)h+=`<div class="warn bad">⚠ This breaks a rule:<br>${v.map(esc).join('<br>')}<br><small>You can still save it.</small></div>`;
@@ -657,6 +683,8 @@ function editWorker(id){
  <label>Daily wage (AED) — used for deductions<input id="ww" type="number" min="0" value="${w.wage??''}"></label>
  <label>Days off per month (empty = default ${DB.quota})<input id="wq" type="number" min="0" value="${w.quota??''}"></label>
  <label>Phone (optional)<input id="wp" value="${esc(w.phone||'')}"></label>
+ <label>Start date (first working day — nothing before it)<input id="wfm" type="date" value="${w.from||''}"></label>
+ <label>Last working day (he left — nothing after it)<input id="wto" type="date" value="${w.to||''}"></label>
  <label>Status<div class="chips" id="wac"></div></label></div>
  <div class="row" style="margin-top:12px"><button class="b" onclick="saveWorker('${id||''}')">Save</button><button class="b sec" onclick="closeM()">Cancel</button></div>`);
  drawChips();
@@ -668,7 +696,7 @@ function drawChips(){
 }
 function saveWorker(id){
  const name=$('#wn').value.trim();if(!name)return toast('Enter a name');
- const o={name,role:wf.role,shift:wf.shift,wage:$('#ww').value,quota:$('#wq').value,phone:$('#wp').value.trim(),active:wf.active};
+ const o={name,role:wf.role,shift:wf.shift,wage:$('#ww').value,quota:$('#wq').value,phone:$('#wp').value.trim(),from:$('#wfm').value||'',to:$('#wto').value||'',active:wf.active};
  if(id)Object.assign(DB.workers.find(x=>x.id===id),o);else DB.workers.push({id:uid(),...o});
  save();closeM();render();
 }
@@ -680,7 +708,7 @@ function repData(){
  const f=rf||mon+'-01',t=rt||fmt(y,m,dim(y,m));
  const dates=[];for(let d=new Date(f+'T00:00:00');d<=new Date(t+'T00:00:00');d.setDate(d.getDate()+1))dates.push(fmt(d.getFullYear(),d.getMonth()+1,d.getDate()));
  const rows=fWorkers('all').map(w=>{
-  const c={N:0,W:0,L:0,A:0,P:0,H:0,F:0};dates.forEach(d=>{const st=stOf(d,w.id);if(d>todayS()&&st==='N')return;c[st]++});
+  const c={N:0,W:0,L:0,A:0,P:0,H:0,F:0,X:0};dates.forEach(d=>{const st=stOf(d,w.id);if(d>todayS()&&st==='N')return;c[st]++});
   const wage=Number(w.wage)||0;
   const ded=c.L*DB.lateFee+c.A*DB.absentDays*wage+c.P*DB.approvedDays*wage;
   const hrs=Math.round(dates.reduce((q,d)=>q+(drvHours(DB.att[key(d,w.id)])||0),0)*10)/10;
@@ -722,8 +750,8 @@ function monthData(mo,mode,who){
  mode=mode||'att';who=who||'main';
  const[y,m]=mo.split('-').map(Number),dates=monthDates(mo),adm=isAdmin();
  const cols=fWorkers(who).map(w=>{
-  const c={N:0,W:0,L:0,A:0,P:0,H:0,F:0};
-  const codes=dates.map(d=>{let st=stOf(d,w.id,mode==='plan'?plan:null);if(mode==='plan'&&st!=='H'&&st!=='F')st='N';c[st]++;return st});
+  const c={N:0,W:0,L:0,A:0,P:0,H:0,F:0,X:0};
+  const codes=dates.map(d=>{let st=stOf(d,w.id,mode==='plan'?plan:null);if(mode==='plan'&&st!=='H'&&st!=='F'&&st!=='X')st='N';c[st]++;return st});
   const hl=dates.map(d=>who==='sep'&&mode!=='plan'?drvHours(DB.att[key(d,w.id)]):null),hrs=Math.round(hl.reduce((q,v)=>q+(v||0),0)*10)/10;
   const wage=Number(w.wage)||0;
   const ap=dates.filter(d=>stOf(d,w.id)==='P').length*(mode==='plan'?1:0);
@@ -742,7 +770,7 @@ function monthSheets(mo,mode,only){
  return L.filter(D=>D.cols.length);
 }
 const blend=(c,a)=>c.slice(1).match(/../g).map(h=>Math.round(255-(255-parseInt(h,16))*a).toString(16).padStart(2,'0')).join('').toUpperCase();
-const PF={W:'D3EEDC',L:'FFE699',A:'F4A6A6',P:'F8C8A0',H:'A9CBF3',F:'D9CEF0'};
+const PF={X:'E5E7EB',W:'D3EEDC',L:'FFE699',A:'F4A6A6',P:'F8C8A0',H:'A9CBF3',F:'D9CEF0'};
 const dim2=(h,k)=>h.match(/../g).map(x=>Math.round(parseInt(x,16)*k).toString(16).padStart(2,'0')).join('').toUpperCase();
 const cellHex=(x,st,ri)=>{if(st==='N'){const b=blend(roleOf(x.w).color,.22);return ri%2?dim2(b,.92):b}return PF[st]};
 const dateHex=(d,ri)=>DB.pub[d]?'D9CEF0':DB.pressureDays.includes(dow(d))?'FBD9A8':(ri%2?'DDE2E9':'EEF1F5');
