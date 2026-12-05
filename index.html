@@ -314,7 +314,7 @@ const snap=()=>({y:window.scrollY,c:[...document.querySelectorAll('#v .gw,#v .tw
 function restore(sc){window.scrollTo(0,sc.y);document.querySelectorAll('#v .gw,#v .tw').forEach((e,i)=>{if(sc.c[i]){e.scrollLeft=sc.c[i][0];e.scrollTop=sc.c[i][1]}})}
 function render(){
  if(!me){shellKey='';return renderLogin()}
- const tabs=[['today','Today'],['drv','Drivers'],['month','Monthly sheet'],['dmon','Drivers sheet'],['plan','Days-off planner'],['rep','Report']];
+ const tabs=[['today','Today'],['drv','Drivers'],['month','Monthly sheet'],['dmon','Drivers sheet'],['plan','Days-off planner'],['rep','Report'],['ws','Worker sheet']];
  if(isAdmin())tabs.push(['set','Settings']);
  if(!tabs.find(t=>t[0]===tab))tab='today';
  const sk=me.id+'|'+me.name+'|'+isAdmin();
@@ -326,7 +326,7 @@ function render(){
   shellKey=sk;
  }
  document.querySelectorAll('nav button').forEach((b,i)=>b.classList.toggle('on',tabs[i][0]===tab));
- ({today:vToday,drv:vDrv,dmon:()=>{$('#v').innerHTML=drvMonthView()},month:vMonth,plan:vPlan,rep:vRep,set:vSet})[tab]();
+ ({today:vToday,drv:vDrv,dmon:()=>{$('#v').innerHTML=drvMonthView()},month:vMonth,plan:vPlan,rep:vRep,ws:vWS,set:vSet})[tab]();
  lastTab=tab;restore(sc);setNavH();
 }
 function setNavH(){const n=document.querySelector('nav');if(n)document.documentElement.style.setProperty('--navh',n.offsetHeight+'px')}
@@ -741,7 +741,7 @@ function exportReport(){
  XLSX.writeFile(wb,`attendance_report_${r.f}_${r.t}.xlsx`);
 }
 /* ---------- printable sheets (PDF / Excel): dates down the left, workers across ---------- */
-const CODE={N:'',W:'W',L:'L',A:'A',P:'AP',H:'OFF',F:'PH'};
+const CODE={X:'',N:'',W:'W',L:'L',A:'A',P:'AP',H:'OFF',F:'PH'};
 const FILLHEX={N:'FFFFFF',W:'E6F6EC',L:'FFF2CC',A:'FBD5D5',P:'FDE2CF',H:'D9E8FB',F:'E8E1F5'};
 const hex2rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
 const hexRGB=h=>[0,2,4].map(i=>parseInt(h.slice(i,i+2),16));
@@ -884,6 +884,82 @@ function monthPDF(mode,only){
  const doc=new jsPDF({orientation:L[0].cols.length>40?'landscape':'portrait',unit:'mm',format:'a4'});
  L.forEach((D,i)=>{if(i)doc.addPage('a4',D.cols.length>40?'landscape':'portrait');pdfSheet(doc,D)});
  doc.save(fileBase(mode,only)+'.pdf');
+}
+
+/* ---------- worker sheet: pick workers + a period, get their own attendance sheet ---------- */
+let wsSel=new Set(),wsF='',wsT='',wsQ='';
+const wsAll=()=>DB.workers.slice().sort((a,b)=>(isSep(a)?1:0)-(isSep(b)?1:0)||roleIdx(a)-roleIdx(b)||shiftIdx(a)-shiftIdx(b)||a.name.localeCompare(b.name));
+function wsRange(){
+ const[y,m]=mon.split('-').map(Number);
+ const f=wsF||mon+'-01',t=wsT||fmt(y,m,dim(y,m));
+ const dates=[];if(f<=t)for(let d=new Date(f+'T00:00:00');d<=new Date(t+'T00:00:00')&&dates.length<400;d.setDate(d.getDate()+1))dates.push(fmt(d.getFullYear(),d.getMonth()+1,d.getDate()));
+ return{f,t,dates};
+}
+function wsData(){
+ const{f,t,dates}=wsRange(),adm=isAdmin();
+ const ws=wsAll().filter(w=>wsSel.has(w.id));
+ const cols=ws.map(w=>{
+  const c={N:0,W:0,L:0,A:0,P:0,H:0,F:0,X:0};
+  const codes=dates.map(d=>{const st=stOf(d,w.id);c[st]++;return st});
+  const hl=dates.map(d=>isSep(w)?drvHours(DB.att[key(d,w.id)]):null),hrs=Math.round(hl.reduce((q,v)=>q+(v||0),0)*10)/10;
+  const wage=Number(w.wage)||0;
+  return{w,codes,hl,hrs,c,ap:0,wage,quota:quotaOf(w),ded:c.L*DB.lateFee+c.A*DB.absentDays*wage+c.P*DB.approvedDays*wage};
+ });
+ const off=dates.map((d,i)=>cols.filter(x=>x.codes[i]==='H'||x.codes[i]==='P').length);
+ const rowsT=[...(cols.some(x=>isSep(x.w))?[['Hours',x=>x.hrs]]:[]),['Present',x=>x.c.W+x.c.L],['Late',x=>x.c.L],['Absent',x=>x.c.A],['Approved',x=>x.c.P],['Day off',x=>x.c.H],['Public hol.',x=>x.c.F],['Not marked',x=>x.c.N],...(adm?[['Daily wage',x=>x.wage],['Deduction AED',x=>x.ded]]:[])];
+ const names=cols.length<=3?cols.map(x=>x.w.name).join(', '):cols.length+' workers';
+ return{mode:'att',who:'main',dates,cols,off,adm,rowsT,title:`${f} to ${t}`,sub:'Attendance - '+names,f,t};
+}
+function wsChips(){
+ const q=wsQ.trim().toLowerCase(),e=document.getElementById('wsch');if(!e)return;
+ e.innerHTML=wsAll().filter(w=>!q||w.name.toLowerCase().includes(q)).map(w=>`<button class="chip ${wsSel.has(w.id)?'sel':''}" style="--c:${roleOf(w).color}" onclick="wsTog('${w.id}')">${esc(w.name)}${w.active===false?' ·off':''}</button>`).join('')||'<span class="leg">No match</span>';
+}
+function wsTog(id){if(wsSel.has(id))wsSel.delete(id);else wsSel.add(id);render()}
+function wsGrid(D){
+ const cnt=D.cols.length,fs=cnt>30?8:cnt>20?9:10;
+ let h=`<div class="gw"><table class="g" style="font-size:${fs}px;max-width:${Math.max(160,64+cnt*46)}px"><thead><tr><th class="dcol">Date</th>`;
+ D.cols.forEach(x=>{h+=`<th class="wn" style="border-top:4px solid ${roleOf(x.w).color}"><span>${esc(x.w.name)}</span></th>`});
+ h+=`</tr></thead><tbody>`;
+ D.dates.forEach((d,i)=>{
+  h+=`<tr><td class="dcol ${DB.pub[d]?'ph':DB.pressureDays.includes(dow(d))?'pr':''}"><b>${Number(d.slice(8))}</b> ${DN[dow(d)].slice(0,3)} <small>${d.slice(5,7)}</small></td>`;
+  D.cols.forEach(x=>{const st=x.codes[i];h+=`<td class="c ${st}" ${st==='N'?`style="background:${tint(roleOf(x.w).color,.14)}"`:''}>${cellTxt(x,i)==='W'?'✓':(x.hl&&x.hl[i]!=null?x.hl[i]:ST[st].c)}</td>`});
+  h+=`</tr>`;
+ });
+ D.rowsT.forEach(([lb,f])=>{h+=`<tr class="tt"><td class="dcol">${lb}</td>${D.cols.map(x=>`<td>${f(x)||''}</td>`).join('')}</tr>`});
+ return h+`</tbody></table></div>`;
+}
+function vWS(){
+ const{f,t,dates}=wsRange();
+ let h=`<div class="card"><h3>Worker sheet — pick workers and a period</h3>
+ <div class="row"><span>From</span><input type="date" value="${f}" onchange="wsF=this.value;render()"><span>to</span><input type="date" value="${t}" onchange="wsT=this.value;render()"><button class="b sec sm" onclick="wsF='';wsT='';render()">This month</button></div>
+ <div class="row"><input placeholder="Search name" value="${esc(wsQ)}" oninput="wsQ=this.value;wsChips()"><button class="b sm sec" onclick="wsSel=new Set(wsAll().filter(w=>w.active!==false&&!isSep(w)).map(w=>w.id));render()">All active</button><button class="b sm sec" onclick="wsSel=new Set();render()">Clear</button></div>
+ <div class="chips" id="wsch"></div><div class="leg">Tap names to add or remove them. Inactive workers (·off) are included so you can print someone who left.</div></div>`;
+ if(!wsSel.size)h+=`<div class="warn">Pick at least one worker above.</div>`;
+ else if(!dates.length)h+=`<div class="warn bad">Check the dates (From must be before To).</div>`;
+ else{
+  const D=wsData();
+  h+=`<div class="row noprint"><button class="b" onclick="wsPDF()">PDF</button><button class="b sec" onclick="wsXLSX()">Excel</button><span class="leg" style="margin:0">${D.cols.length} worker${D.cols.length===1?'':'s'} · ${dates.length} days</span></div><div class="card">${wsGrid(D)}<div class="leg">✓ Present · L Late · A Absent · AP Approved absence · OFF Day off · PH Public holiday · grey hatch = not employed on that day.</div></div>`;
+ }
+ $('#v').innerHTML=h;wsChips();
+}
+function wsPDF(){
+ if(!window.jspdf)return toast('PDF library not loaded — check the internet connection');
+ const D=wsData();if(!D.cols.length||!D.dates.length)return toast('Pick workers and dates');
+ const doc=new window.jspdf.jsPDF({orientation:D.cols.length>40?'landscape':'portrait',unit:'mm',format:'a4'});
+ pdfSheet(doc,D);doc.save(`worker-sheet_${D.f}_${D.t}.pdf`);
+}
+async function wsXLSX(){
+ const D=wsData();if(!D.cols.length||!D.dates.length)return toast('Pick workers and dates');
+ const name=`worker-sheet_${D.f}_${D.t}.xlsx`;
+ try{
+  if(!window.ExcelJS)throw new Error('noexceljs');
+  const wb=new ExcelJS.Workbook();buildSheet(wb,D,'Worker sheet');
+  dl(new Blob([await wb.xlsx.writeBuffer()],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),name);
+ }catch(e){
+  if(!window.XLSX)return toast('Excel library not loaded — check the internet connection');
+  const a=[['Date',...D.cols.map(x=>x.w.name)],...D.dates.map((d,i)=>[d+' '+DN[dow(d)].slice(0,3),...D.cols.map(x=>cellTxt(x,i)||'')]),...D.rowsT.map(([lb,fn])=>[lb,...D.cols.map(x=>fn(x)||'')])];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(a),'Worker sheet');XLSX.writeFile(wb,name);
+ }
 }
 /* ---------- settings ---------- */
 function vSet(){
