@@ -652,7 +652,7 @@ function renameW(id,el){const w=DB.workers.find(x=>x.id===id),v=el.value.trim();
 function addW(){const n=($('#nw').value||'').trim();if(!n)return toast('Type a name first');DB.workers.push({id:uid(),name:n,role:DB.roles[0].id,shift:DB.shifts[0].id,wage:'',quota:'',phone:'',active:true});save();render()}
 function wRow(w){
  const sep=isSep(w),r=roleOf(w),known=DB.roles.some(x=>x.id===w.role);
- return `<div id="wr_${w.id}" class="wk2 ${w.active===false?'inact':''}" style="--c:${r.color||'#999'}"><input class="nm" value="${esc(w.name)}" onchange="renameW('${w.id}',this)">
+ return `<div id="wr_${w.id}" class="wk2 ${w.active===false?'inact':''}" style="--c:${r.color||'#999'}"><input class="nm" value="${esc(w.name)}" ${w.xrow?`readonly title="Name comes from the drivers list (Odoo app). Rename him there."`:`onchange="renameW('${w.id}',this)"`}>
  <select class="ty2" onchange="if(this.value)pickW('${w.id}','role',this.value)">${known?'':'<option value="" selected>? choose type</option>'}${DB.roles.map(x=>`<option value="${x.id}" ${w.role===x.id?'selected':''}>${esc(x.name)}${x.sep?' · drivers list':''}</option>`).join('')}</select>
  <input type="number" min="0" placeholder="AED" value="${w.wage??''}" onchange="setW('${w.id}','wage',this.value)">
  <div class="chips s sf2">${sep?'<span class="leg" style="margin:0">drivers list — no shift</span>':DB.shifts.map(s=>`<button class="chip ${w.shift===s.id?'sel':''}" style="--c:${s.group==='day'?'#d97706':'#334155'}" title="${esc(s.name)}" onclick="pickW('${w.id}','shift','${s.id}')">${shortShift(s)}</button>`).join('')}</div>
@@ -1154,6 +1154,63 @@ renderLogin=function(){
  d.innerHTML=odAcct?`<span class="leg" style="margin:0">☁ OneDrive: ${esc(odAcct.username||'connected')}</span>`:`<button class="b grn" onclick="odConnect()">Connect OneDrive first</button><span class="leg" style="margin:0">Needed once on a new phone, to load users and workers.</span>`;
  b.appendChild(d);
 };
+/* ================= DRIVERS = ONE LIST FOR ALL IAT APPS =================
+   The drivers list is kept in production.xlsm, sheet DAta, cells O4:O14 (one row = one driver).
+   It is edited in the Odoo app (➕ Add → 🚚 Drivers, or WhatsApp "driver HABIB > AHMAD").
+   This app reads it after each OneDrive sync (at most every 5 min, or "Sync drivers" in Settings):
+   - a name in a row that no worker is linked to → linked to the driver with that name (or a close spelling), else a new driver is added
+   - same row, close spelling (MOUSA → MUSA) → the worker is renamed, his hours stay
+   - same row, a different person → the old driver keeps his hours (unlinked), a new driver is added
+   Nothing is ever deleted here. COMPANY and "NEW DRIVER…" rows are not people, they are skipped. */
+const XDRV={path:'production/production.xlsm',addr:'O4:O14',row0:4,everyMs:300000,skip:/^(company|new driver.*|0|null)$/i};
+let xdrvAt=0,xdrvBusy=false;
+const xlow=s=>String(s||'').trim().toLowerCase();
+function xlev(a,b){const m=a.length,n=b.length,d=[];for(let i=0;i<=m;i++){d[i]=[i];for(let j=1;j<=n;j++)d[i][j]=i?Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1)):j}return d[m][n]}
+const xclose=(a,b)=>{a=xlow(a);b=xlow(b);return a===b||(a.length>=4&&b.length>=4&&a[0]===b[0]&&xlev(a,b)<=2)};
+function xdrvApply(rows){
+ const role=DB.roles.find(r=>r.sep&&/driver/i.test(r.name))||DB.roles.find(r=>r.sep);if(!role)return[];
+ const isDrv=w=>DB.roles.some(r=>r.id===w.role&&r.sep),done=[];
+ const live=new Set(rows.map(x=>x.row));
+ rows.forEach(x=>{
+  let w=DB.workers.find(v=>v.xrow===x.row);
+  if(w&&w.xname===x.name)return;
+  if(w){
+   if(xclose(w.xname,x.name)){done.push(w.name+' → '+x.name);w.name=x.name;w.xname=x.name;return}
+   done.push(w.name+' left the list');w.xrow=null;w.xname=null;w=null;
+  }
+  const free=DB.workers.filter(v=>isDrv(v)&&!v.xrow);
+  w=free.find(v=>xlow(v.name)===xlow(x.name))||free.find(v=>xclose(v.name,x.name));
+  if(w){if(w.name!==x.name)done.push(w.name+' → '+x.name);w.name=x.name}
+  else{
+   const id='x'+x.row+'_'+xlow(x.name).replace(/[^a-z0-9]+/g,'');
+   w=DB.workers.find(v=>v.id===id);
+   if(!w){w={id,name:x.name,role:role.id,shift:DB.shifts[0].id,wage:'',quota:'',phone:'',active:true};DB.workers.push(w);done.push('+ '+x.name)}
+  }
+  w.xrow=x.row;w.xname=x.name;
+ });
+ DB.workers.forEach(w=>{if(w.xrow&&!live.has(w.xrow)){w.xrow=null;w.xname=null}});
+ return done;
+}
+async function xdrvSync(manual){
+ if(!ODON||!odAcct||xdrvBusy)return;
+ if(!manual&&Date.now()-xdrvAt<XDRV.everyMs)return;
+ xdrvBusy=true;
+ try{
+  let tok;try{tok=await odToken(false)}catch(e){tok=await odToken(!!manual)}
+  const r=await fetch('https://graph.microsoft.com/v1.0/me/drive/root:/'+XDRV.path+":/workbook/worksheets/DAta/range(address='"+XDRV.addr+"')",{headers:{Authorization:'Bearer '+tok}});
+  if(!r.ok)throw new Error('Excel '+r.status);
+  const vals=(await r.json()).values||[];
+  xdrvAt=Date.now();
+  const rows=vals.map((v,i)=>({row:XDRV.row0+i,name:String((v&&v[0])??'').trim()})).filter(x=>x.name&&!XDRV.skip.test(x.name));
+  if(!rows.length)throw new Error('no drivers in DAta!'+XDRV.addr);
+  const done=xdrvApply(rows);
+  if(done.length){save();const a=document.activeElement;if(!(a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName))&&!isLoginScreen())render();toast('Drivers: '+done.join(', '))}
+  else if(manual)toast('Drivers already up to date ('+rows.length+')');
+ }catch(e){console.warn('drivers',e);if(manual)toast('Drivers list: '+String(e&&e.message||e))}
+ xdrvBusy=false;
+}
+const _odSync0=odSync;
+odSync=async function(manual){await _odSync0(manual);try{await xdrvSync(!!manual)}catch(e){}};
 /* ----- JSON file backup (manual copy; works from any phone, even without sync) ----- */
 function backupObj(){return odPayload()}
 async function jsonSave(){
