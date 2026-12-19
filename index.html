@@ -1258,6 +1258,8 @@ function btState(w){
  const fp=btStatus.firstPunch&&btStatus.firstPunch[b.code];
  const nm=(emp.first+' '+emp.last).trim().toLowerCase(),want=(b.legal||w.name).trim().replace(/\s+/g,' ').toLowerCase();
  const diff=nm!==want?' · name in BioTime: '+(emp.first+' '+emp.last).trim():'';
+ const nf=+((/:(\d+)/.exec(String(emp.fingerprint||''))||[])[1]||0);
+ if(nf&&!fp)return{k:'ok',t:`🖐 ${nf} finger${nf>1?'s':''} enrolled — waiting for his first punch`+diff,c:'#2e7d32'};
  return fp?{k:'ok',t:'🖐 fingerprint works (first punch '+fp.slice(0,16)+')'+diff,c:'#2e7d32'}:{k:'in',t:'✅ in BioTime — enroll the fingerprint on the device'+diff,c:'#0f6cbd'};
 }
 /* ---------- punches -> one day of one worker ---------- */
