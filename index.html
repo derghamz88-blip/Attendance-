@@ -1204,7 +1204,7 @@ function btShift(s){const c=btCfg(),o=c.sh[s.id]||{},st=hm2m(s.start)||0,en=o.en
  return{start:st,end:en,len:((en-st+1440)%1440)||1440,before:o.before??c.before,after:o.after??c.after}}
 /* ---------- OneDrive files (same login as the sync) ---------- */
 const btUrl=p=>'https://graph.microsoft.com/v1.0/me/drive/root:/'+BT_DIR+p;
-async function btGet(p){const tok=await odToken(false);const r=await fetch(btUrl(p)+':/content',{headers:{Authorization:'Bearer '+tok}});
+async function btGet(p,inter){let tok;try{tok=await odToken(false)}catch(e){if(!inter)throw e;tok=await odToken(true)}const r=await fetch(btUrl(p)+':/content',{headers:{Authorization:'Bearer '+tok}});
  if(r.status===404)return{data:null,tag:null};if(!r.ok)throw new Error(p+' '+r.status);
  const m=await fetch(btUrl(p),{headers:{Authorization:'Bearer '+tok}});const j=m.ok?await m.json():{};return{data:await r.json(),tag:j.eTag||null}}
 async function btPut(p,body,tag){const tok=await odToken(true);const h={Authorization:'Bearer '+tok,'Content-Type':'application/json'};if(tag)h['If-Match']=tag;
@@ -1226,7 +1226,7 @@ async function btLoad(force){
 async function btSend(list){
  if(!isAdmin())return toast('Manager only');if(!list.length)return toast('Nothing to send');
  for(let i=0;i<3;i++){
-  let cur;try{cur=await btGet('bt_requests.json')}catch(e){return toast('OneDrive: '+e.message)}
+  let cur;try{cur=await btGet('bt_requests.json',true)}catch(e){return toast('OneDrive: '+e.message)}
   const f=cur.data||{cfg:{},reqs:[]};f.reqs=(f.reqs||[]).concat(list).slice(-400);f.saved=new Date().toISOString();
   try{const p=await btPut('bt_requests.json',f,cur.tag);if(p.conflict)continue;btReqs=f;btReqTag=p.tag;toast(`${list.length} sent — the laptop does it within a minute`);render();setTimeout(()=>btLoad(true),70000);return}
   catch(e){return toast('Could not send: '+e.message)}
@@ -1235,7 +1235,18 @@ async function btSend(list){
 }
 const btRid=()=>'q'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 function btReq(w,op){const b=btW(w),nm=(b.legal||w.name).trim().replace(/\s+/g,' ');const sp=nm.split(' ');
- return{id:btRid(),ts:new Date().toISOString(),op,code:String(b.code),first:sp.slice(0,-1).join(' ')||sp[0],last:sp.length>1?sp[sp.length-1]:'',hire:w.from||'',by:me&&me.name,app:w.id,date:w.to||todayS()}}
+ const r={id:btRid(),ts:new Date().toISOString(),op,code:String(b.code),first:sp.slice(0,-1).join(' ')||sp[0],last:sp.length>1?sp[sp.length-1]:'',hire:w.from||'',by:me&&me.name,app:w.id,date:w.to||todayS()};
+ /* NEW person in BioTime: department by shift, area = the attendance device only (never the office / manager-room doors).
+    A person already in BioTime keeps his department and doors. */
+ if(op==='upsert'&&!(btStatus&&btStatus.employees&&btStatus.employees[r.code])){const p=btPlace(w);if(p.err)return{err:w.name+': '+p.err};r.dept=p.dept;r.area=p.area}
+ return r}
+function btPlace(w){
+ const D=(btStatus&&btStatus.departments)||[],A=(btStatus&&btStatus.areas)||[];
+ const want=isSep(w)?/day sales/i:(grp(w)==='night'?/night shift/i:/day shift/i);
+ const d=D.find(x=>want.test(x.name||'')),a=A.filter(x=>/^attendance/i.test(x.name||''));
+ if(!d||!a.length)return{err:'BioTime department / attendance area not found yet — wait for the laptop, then try again'};
+ return{dept:d.id,area:a.map(x=>x.id),dName:d.name,aName:a.map(x=>x.name).join(', ')};
+}
 /* state of one worker in BioTime */
 function btState(w){
  const b=btW(w);if(!b.code)return{k:'none',t:'No code yet',c:'#9aa5b1'};
@@ -1247,6 +1258,8 @@ function btState(w){
  const fp=btStatus.firstPunch&&btStatus.firstPunch[b.code];
  const nm=(emp.first+' '+emp.last).trim().toLowerCase(),want=(b.legal||w.name).trim().replace(/\s+/g,' ').toLowerCase();
  const diff=nm!==want?' · name in BioTime: '+(emp.first+' '+emp.last).trim():'';
+ const nf=+((/:(\d+)/.exec(String(emp.fingerprint||''))||[])[1]||0);
+ if(nf&&!fp)return{k:'ok',t:`🖐 ${nf} finger${nf>1?'s':''} enrolled — waiting for his first punch`+diff,c:'#2e7d32'};
  return fp?{k:'ok',t:'🖐 fingerprint works (first punch '+fp.slice(0,16)+')'+diff,c:'#2e7d32'}:{k:'in',t:'✅ in BioTime — enroll the fingerprint on the device'+diff,c:'#0f6cbd'};
 }
 /* ---------- punches -> one day of one worker ---------- */
@@ -1285,7 +1298,7 @@ function btApplyAll(){
 /* ---------- views ---------- */
 function btBar(){
  const s=btStatus,b=s&&s.bridge;let h='';
- if(btErr)h+=`<div class="warn">${esc(btErr)}</div>`;
+ if(btErr)h+=`<div class="warn">${esc(btErr)}${/interaction|login|token|consent/i.test(btErr)?' — tap the red ☁ chip at the bottom (or Settings → Backup → Sync now) and sign in to OneDrive again.':''}</div>`;
  if(!s)h+=`<div class="warn">The laptop has not sent anything yet. On the main laptop: C:\\IAT-BioTime → set_biotime_login.bat, then start_biotime_bridge.bat.</div>`;
  else{
   const age=b&&b.saved?Math.round((Date.now()-new Date(b.saved.replace(' ','T')))/60000):null;
@@ -1367,7 +1380,7 @@ function btSaveEdit(id,send){
  if(code&&DB.workers.some(x=>x.id!==id&&String(btW(x).code)===code))return toast('Another worker has this code');
  b.code=code;b.legal=$('#bl').value.trim();b.idno=$('#bi').value.trim();b.nat=$('#bn').value.trim();
  w.bt=b;if(code&&+code>=c.codeNext)c.codeNext=+code+1;save();closeM();render();
- if(send){if(!code)return toast('Give a code first');btSend([btReq(w,'upsert')])}
+ if(send){if(!code)return toast('Give a code first');btSendOne(id,'upsert')}
 }
 function btCodesAll(){
  const c=btCfg(),used=new Set(DB.workers.map(w=>String(btW(w).code||'')));let n=0;
@@ -1376,9 +1389,14 @@ function btCodesAll(){
  save();toast(n+' codes given');render();
 }
 function btSendAll(){const l=DB.workers.filter(w=>w.active!==false&&['notsent','err'].includes(btState(w).k)).map(w=>btReq(w,'upsert'));
- if(confirm(`Send ${l.length} workers to BioTime (add or update)? Nothing is deleted.`))btSend(l)}
-function btSendOne(id,op){const w=DB.workers.find(x=>x.id===id);
- if(op==='resign'&&!confirm(`Resign ${w.name} in BioTime? His punches stay saved; he can't punch any more.`))return;btSend([btReq(w,op)])}
+ const bad=l.filter(r=>r.err);if(bad.length)return toast(bad[0].err);
+ if(confirm(`Send ${l.length} workers to BioTime (add or update)? New ones go to the ATTENDANCE device only. Nothing is deleted.`))btSend(l)}
+function btSendOne(id,op){const w=DB.workers.find(x=>x.id===id),r=btReq(w,op);if(r.err)return toast(r.err);
+ if(op==='resign'&&!confirm(`Resign ${w.name} in BioTime? His punches stay saved; he can't punch any more.`))return;
+ if(op==='upsert'){const e=btStatus&&btStatus.employees&&btStatus.employees[r.code],p=e?null:btPlace(w);
+  if(!confirm(e?`#${r.code} is already in BioTime as "${(e.first+' '+e.last).trim()}". Change the name there to "${(r.first+' '+r.last).trim()}"? Department and doors stay.`
+   :`Add to BioTime:\nCode ${r.code}\nName ${(r.first+' '+r.last).trim()}\nDepartment ${p.dName}\nDevice area ${p.aName} (attendance device only)`))return}
+ btSend([r])}
 function btVSet(){
  const c=btCfg();
  let h=`<div class="card"><h3>Shift times for the fingerprint check</h3><div class="leg">The start comes from the shift. End empty = start + ${c.hours} h. A punch up to the grace minutes after the start is on time.</div>
