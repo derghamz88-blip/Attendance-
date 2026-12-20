@@ -1,10 +1,11 @@
 # CLAUDE.md — attendance- (IAT Attendance web app)
 
+> **Read first:** the private repo `derghamz88-blip/iat-hub` (CLAUDE.md there) is the entry point and full map of all IAT apps; then come back here.
+
 Single file `index.html`, GitHub Pages: derghamz88-blip.github.io/Attendance-. Staff attendance and hours with Excel/PDF export (xlsx, jsPDF, ExcelJS from cdnjs; must keep working as one file).
 
 ## Data
-- OneDrive `IAT-Attendance\attendance.json` (not in this repo).
-- BioTime fingerprint link (ZKTeco BioTime 8.5): the app writes `bt_requests.json`; the bridge `C:\IAT-BioTime\biotime_bridge.py` (code: iat-laptop/biotime, runs on the office laptop that opens BioTime) writes `bt_status.json`, `bt_punches\`, `bt_probe.json`. Keep these names and formats. Design notes: project memory `iat_biotime_link`.
+- Attendance data is on OneDrive (not in this repo); the BioTime fingerprint link uses request/status files exchanged with a bridge on the office laptop (code in iat-laptop/biotime). Keep those names and formats. File names and design: private repo iat-hub, `docs/apps/phone-apps.md` and `docs/FILES.md`.
 - Worker names are edited inside this app only; not tied to the driver list (decision 2026-12-07).
 
 ## Rules (قواعد ثابتة)
@@ -27,3 +28,5 @@ Any PR that changes how this app works, a rule, a file location or a definition 
 
 ## Recent changes
 - 2026-12-20: Cleaned the text (stray escape marks, spacing); added "Keep this file current" and this log.
+- 2026-12-20: Added the "Read first" pointer to the private iat-hub repo (map of all apps).
+- 2026-12-20: Internal details (paths, backend names, PIN scheme) moved to the private iat-hub; this file keeps only generic text.
