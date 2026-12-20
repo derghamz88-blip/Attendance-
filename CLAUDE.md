@@ -1,12 +1,11 @@
 # CLAUDE.md — attendance- (IAT Attendance web app)
 
-Single-file web app (`index.html`, GitHub Pages: derghamz88-blip.github.io/Attendance-). Staff hours / attendance, Excel and PDF export.
+Single file `index.html`, GitHub Pages: derghamz88-blip.github.io/Attendance-. Staff attendance and hours with Excel/PDF export (xlsx, jsPDF, ExcelJS from cdnjs; must keep working as one file).
 
-## What it is / where things live
-- Data: OneDrive `IAT-Attendance\attendance.json` (not in this repo).
-- BioTime fingerprint link: the app writes `bt_requests.json`; the bridge `C:\IAT-BioTime\biotime_bridge.py` (code in iat-laptop/biotime, runs on the office laptop that opens BioTime) writes `bt_status.json`, `bt_punches\`, `bt_probe.json`. Keep these file names and formats. Design notes are in the project memory (iat_biotime_link).
-- Not tied to the driver list: names here are edited inside this app (decision 2026-12-07).
-- External libraries load from cdnjs (xlsx, jsPDF, ExcelJS); keep the app working as one file.
+## Data
+- OneDrive `IAT-Attendance\attendance.json` (not in this repo).
+- BioTime fingerprint link (ZKTeco BioTime 8.5): the app writes `bt_requests.json`; the bridge `C:\IAT-BioTime\biotime_bridge.py` (code: iat-laptop/biotime, runs on the office laptop that opens BioTime) writes `bt_status.json`, `bt_punches\`, `bt_probe.json`. Keep these names and formats. Design notes: project memory `iat_biotime_link`.
+- Worker names are edited inside this app only; not tied to the driver list (decision 2026-12-07).
 
 ## Rules (قواعد ثابتة)
 - Before any change read `IAT_APPS_MAP.md` (OneDrive `IAT_backup\`) and open the latest real file; never rely on an old chat or memory. After a change, update its change log (سجل التعديلات) and tell Dergham where the new file goes.
